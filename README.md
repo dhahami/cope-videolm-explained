@@ -2,12 +2,12 @@
 
 **A video is already compressed. Why unpack it before showing it to a language model?**
 
-Dylan Hahami and PARTNER_NAME · DS 6340 Gen AI Models in Theory and Practice, Vanderbilt, Fall 2026
+Dylan Hahami and partner · DS 6340 Gen AI Models in Theory and Practice, Vanderbilt, Fall 2026
 
 | | |
 |---|---|
 | **Try the interactive** | https://dhahami.github.io/cope-videolm-explained/ (3 steps, about 3 minutes) |
-| **Watch our presentation** | VIDEO_LINK (14:41) |
+| **Watch our presentation** | Link coming soon (14:41) |
 | **Original project page** | https://microsoft.github.io/CoPE/ |
 | **The paper** | [arXiv 2602.13191](https://arxiv.org/abs/2602.13191): Sarkar, Pautrat, Miksik, Pollefeys, Armeni, Rad, Dusmanu |
 
