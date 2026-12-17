@@ -1,0 +1,42 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>CoPE-VideoLM, explained: our presentation</title>
+<style>
+  :root{--bg:#fafaf8;--ink:#1c1c1a;--muted:#6b6b66;--line:#e3e3dd;--link:#2b6cb0}
+  @media (prefers-color-scheme:dark){:root{--bg:#161615;--ink:#eeeeea;--muted:#a3a39c;--line:#33322f;--link:#63a4ea}}
+  *{box-sizing:border-box}
+  body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.5 system-ui,-apple-system,Segoe UI,Roboto,sans-serif}
+  main{max-width:1000px;margin:0 auto;padding:20px 16px 48px}
+  h1{font-size:1.5rem;line-height:1.2;margin:0 0 4px}
+  p{margin:0 0 14px;color:var(--muted)} a{color:var(--link)}
+  video{width:100%;aspect-ratio:16/9;background:#000;border-radius:10px;display:block}
+  ul{list-style:none;margin:16px 0;padding:0;display:flex;flex-wrap:wrap;gap:8px}
+  button{font:inherit;font-size:.92rem;color:var(--ink);background:transparent;border:1px solid var(--line);border-radius:999px;padding:7px 14px;cursor:pointer}
+  button:hover{border-color:var(--link)} button b{font-variant-numeric:tabular-nums;margin-right:5px}
+</style>
+</head>
+<body>
+<main>
+  <h1>CoPE-VideoLM, explained</h1>
+  <p>Dylan Hahami and Marcello Puertas · DS 6340, Vanderbilt, Fall 2026 · 14:41</p>
+  <video id="v" src="media/presentation.mp4" controls playsinline preload="metadata"></video>
+  <ul aria-label="Chapters">
+    <li><button data-t="4"><b>0:04</b>The paper</button></li>
+    <li><button data-t="226"><b>3:46</b>Whiteboard: the two methods</button></li>
+    <li><button data-t="485"><b>8:05</b>Interactive: see the cost</button></li>
+    <li><button data-t="549"><b>9:09</b>What each method sees</button></li>
+    <li><button data-t="639"><b>10:39</b>A question for you</button></li>
+    <li><button data-t="715"><b>11:55</b>Our answer</button></li>
+    <li><button data-t="794"><b>13:14</b>Critique</button></li>
+  </ul>
+  <p><a href="index.html">Try the interactive</a> · <a href="https://github.com/dhahami/cope-videolm-explained#readme">Write-up and code</a> · <a href="https://microsoft.github.io/CoPE/">Original project page</a> · <a href="media/presentation.mp4" download>Download the video</a></p>
+</main>
+<script>
+const v = document.getElementById('v');
+document.querySelectorAll('button[data-t]').forEach(b => b.onclick = () => { v.currentTime = +b.dataset.t; v.play(); });
+</script>
+</body>
+</html>

@@ -1,164 +1,202 @@
 # CoPE-VideoLM, explained
 
-**A video is already compressed. Why unpack it before showing it to a language model?**
+**A video is already compressed. Why unpack it before showing it to an AI?**
 
-Dylan Hahami and partner · DS 6340 Gen AI Models in Theory and Practice, Vanderbilt, Fall 2026
+By Dylan Hahami and Marcello Puertas · DS 6340 Gen AI Models in Theory and Practice, Vanderbilt, Fall 2026
 
 | | |
 |---|---|
+| **Watch our presentation** | https://dhahami.github.io/cope-videolm-explained/watch.html (14:41) |
 | **Try the interactive** | https://dhahami.github.io/cope-videolm-explained/ (3 steps, about 3 minutes) |
-| **Watch our presentation** | Link coming soon (14:41) |
 | **Original project page** | https://microsoft.github.io/CoPE/ |
 | **The paper** | [arXiv 2602.13191](https://arxiv.org/abs/2602.13191): Sarkar, Pautrat, Miksik, Pollefeys, Armeni, Rad, Dusmanu |
 
-Read in order: [Problem](#1-the-problem) · [Approach](#2-the-approach) · [Technical details](#3-key-technical-details) · [Results](#4-results) · [Critique](#5-our-critique) · [Your turn](#6-your-turn) · [What you can do with it](#7-what-you-can-do-with-it) · [Run the code](#8-run-the-code) · [References](#9-references)
+**The whole idea in four sentences.** AI models that watch video turn each picture into small pieces called tokens, and they can only hold so many. So they usually look at just 64 pictures, even from an hour-long video. But a video file mostly stores *what changed* between pictures, not the pictures themselves. CoPE reads those changes directly, which costs 8 tokens instead of 196.
+
+Read in order: [Words to know](#words-to-know) · [Problem](#1-the-problem) · [Approach](#2-the-approach) · [How it works](#3-how-it-works) · [Results](#4-results) · [Critique](#5-our-critique) · [Your turn](#6-your-turn) · [What you can do with it](#7-what-you-can-do-with-it) · [Run the code](#8-run-the-code) · [References](#9-references)
 
 ---
 
+## Words to know
+
+You do not need any background in video or AI to follow along. These are the only terms we lean on.
+
+| Word | What it means here |
+|---|---|
+| **Token** | A small chunk of information the AI reads. Text is cut into tokens, and so are pictures. |
+| **LLM** | Large language model. The part that reads tokens and writes the answer. |
+| **Context window** | How many tokens the LLM can hold at once. Here it is about 32,000. |
+| **Vision encoder** | The part that looks at a picture and turns it into tokens. It is slow. |
+| **I-frame** (or keyframe) | A full picture stored in the video file. |
+| **P-frame** | A note that stores only what changed since the last picture. |
+| **Baseline** | The older method the new one is compared with. Here it is a model called LLaVA-Video. |
+
 ## 1. The problem
 
-A video language model answers questions about a video. The usual design, which we call **LLaVA-Video** after the model this paper builds on, has two main parts:
+Suppose you want to ask an AI a question about a video. The usual model, **LLaVA-Video**, has two main parts:
 
-1. A **vision encoder** (SigLIP) turns each full frame into **196 tokens**.
-2. An **LLM** (Qwen2-7B) reads those tokens and gives the answer.
+1. A **vision encoder** turns each picture into **196 tokens**.
+2. An **LLM** reads those tokens and gives the answer.
 
-Tokens are the budget. The LLM has a 32K context window, and one full frame per second fills it in under three minutes. So LLaVA-Video takes a **fixed number of frames, 64, no matter how long the video is**. For a 10-minute video that is about one frame every 10 seconds, and anything that happens in between is never seen.
+Tokens are the budget, and it runs out fast. One picture per second fills the LLM's memory in under three minutes. So LLaVA-Video takes a **fixed number of pictures, 64, no matter how long the video is**. In a 10-minute video, that is about one picture every 10 seconds. Whatever happens in between is never seen.
 
-The strange part is how those frames are made. A video file does not store a list of images. It stores an occasional full image, plus small notes about what changed. The standard method decompresses all of that back into full images and then pays full price for each one.
+**Here is the strange part.** A video file is not a stack of pictures. Think of a flipbook where one page has a full drawing, and the next pages only have sticky notes: "the ball moved a little to the right." That is how video files stay small. The usual method turns every sticky note back into a full drawing, and then pays full price to read each one.
 
-**Earlier fixes** shrink the tokens after encoding every frame (pooling or pruning), so they still pay for the encoder. Earlier codec-based models either dropped part of the change information or squeezed a whole group of frames into one fixed summary.
+**What people tried before.** Some methods throw away tokens *after* looking at every picture, so they still do the slow work. Others read the sticky notes, but lost some of the information or squeezed many notes into one summary.
 
-**What this paper adds:** skip the unpacking. Keep the few full images, and turn the stored changes directly into a few tokens each, in time order.
+**What this paper adds.** Do not redraw the pages. Keep the few full drawings, and read the sticky notes as they are, in order.
 
 ## 2. The approach
 
 ![Standard VideoLM decodes 64 frames and encodes each one. CoPE sends I-frames to the same encoder and P-frames to a small Delta-Encoder.](figures/pipeline.png)
 
-CoPE keeps the two parts of the previous model and adds one, the **Δ-Encoder**.
+CoPE keeps both parts of the older model and adds one new part, the **Δ-Encoder** (say "delta encoder"; delta means change).
 
-- An **I-frame** is a full image. It goes through the vision encoder as before: **196 tokens**.
-- A **P-frame** stores only what changed. It skips the vision encoder and goes through the Δ-Encoder: **8 tokens**, 4 for motion vectors and 4 for residuals.
-- The video is split into **8-second groups**. With the smallest setting, each group is 1 full frame plus 7 P-frames:
+- A **full picture** (I-frame) goes through the vision encoder, as before. Cost: **196 tokens**.
+- A **change note** (P-frame) goes through the new Δ-Encoder instead. Cost: **8 tokens**.
+
+The video is split into **8-second groups**. In the cheapest setting, each group has 1 full picture and 7 change notes, one for each second that is left:
 
 ```math
-196 + 7 \times 8 = 252 \text{ tokens per 8 seconds}
+196 + 7 \times 8 = 252 \text{ tokens for 8 seconds}
 ```
 
 ![One 8-second group: 1,568 tokens with a full image every second, 252 with CoPE](figures/one_group.png)
 
-So instead of a fixed number of frames, CoPE looks at **every second** of the video (up to 64 groups, or 512 seconds; longer videos have their groups sampled evenly).
+So instead of a fixed number of pictures, CoPE looks at **every second** of the video. (After 512 seconds it has to start skipping groups, spread evenly.)
 
-That also means CoPE is not always cheaper:
+**CoPE is not always cheaper.** The older method never uses more than 64 pictures, so its cost stops growing. CoPE's cost keeps growing for a while:
 
 ![Tokens against video length. CoPE is far below the 64-frame baseline for short videos and passes it at about 6.6 minutes.](figures/cost_vs_length.png)
 
-| Video length | Standard, 64 frames | Full frame every second | CoPE, 1 keyframe per group |
+| Video length | Older method, 64 pictures | A full picture every second | CoPE, cheapest setting |
 |---|---:|---:|---:|
-| 64 seconds | 12,544 | 12,544 | **2,016** (84% fewer) |
-| 5 minutes | 12,544 | 58,800 (overflows 32K) | **9,544** |
-| 1 hour | 12,544 | 705,600 | **16,128** (29% *more* than standard) |
+| 64 seconds | 12,544 tokens | 12,544 | **2,016** (84% fewer) |
+| 5 minutes | 12,544 | 58,800 (does not fit) | **9,544** |
+| 1 hour | 12,544 | 705,600 (does not fit) | **16,128** (29% *more*) |
 
-At one hour CoPE costs more than the baseline, but it covers 512 seconds of video instead of 64 single frames. That is the real trade: **more moments for a similar budget**.
+For the one-hour video CoPE costs a bit more, but it covers 512 seconds of video instead of 64 single pictures. That is the real trade: **it sees more for a similar price**.
 
-> On the whiteboard we used 60 frames and 60 seconds to keep the math easy (60 × 196 = 11,760 against 7.5 × 252 = 1,890). The paper's baseline is 64 frames. Our counts, there and here, leave out the small newline tokens the paper's appendix adds to each frame.
+> On the whiteboard in our video we used 60 pictures and a 60-second clip to keep the math easy (60 × 196 = 11,760 for the older method, 7.5 × 252 = 1,890 for CoPE). The paper uses 64. We also leave out a few small spacer tokens that the paper adds to each frame.
 
-## 3. Key technical details
+## 3. How it works
 
-### What a P-frame stores
+### Step 1: what is in a change note?
 
-A P-frame has two pieces: **motion vectors** $\tau$ (where each block moved from) and a **residual** $\delta$ (what is still wrong after the move). The codec rebuilds pixel $i$ of frame $t$ like this (Eq. 1 in the paper):
+Two things:
 
-```math
-\hat{I}_i^{(t)} = \hat{I}_{i-\tau_i^{(t)}}^{(t-1)} + \delta_i^{(t)}
-```
+- **Motion vectors**, written $\tau$ (tau): where each little block of the picture moved from. *"This block slid 7 pixels to the right."*
+- The **residual**, written $\delta$ (delta): what still looks wrong after the move. *"This corner got a bit brighter."*
 
-In words: **take the previous frame, move it, add the correction.** This is a real run of our small codec in [`cope_core.py`](code/cope_core.py):
+To get the next picture, you **take the last picture, move its blocks, and add the fixes**:
 
 ![Previous frame, motion vectors, moved frame, residual, rebuilt frame](figures/codec_example.png)
 
-Most of the residual is close to empty. That is why 8 tokens can be enough.
-
-### P-frame fusion: from 30 per second to 1 per second
-
-A P-frame only makes sense next to the frame just before it, so you cannot skip 29 of them and keep the 30th. CoPE instead **fuses** $s$ P-frames into one that describes the total change since frame $t-s$. With a group of 240 frames (8 seconds at 30 FPS), $M=196$, $N=8$ and $k$ keyframes:
+The paper writes that same sentence as an equation:
 
 ```math
-\text{tokens per group} = k\,M + \left(\tfrac{240}{s} - k\right) N
+\underbrace{\hat{I}_i^{(t)}}_{\text{new picture}} = \underbrace{\hat{I}_{i-\tau_i^{(t)}}^{(t-1)}}_{\text{last picture, moved}} + \underbrace{\delta_i^{(t)}}_{\text{the fix}}
 ```
 
-- $s = 1$: $196 + 239 \times 8 = 2{,}108$. Every frame is represented, and an 8-minute video overflows the context.
-- $s = 30$ (the paper's setting): $196 + 7 \times 8 = 252$.
+Here $i$ is one pixel and $t$ is the frame number. For example, if a pixel's motion is 7 to the right, we copy the pixel that was 7 to the left in the last picture, then add its fix.
 
-This one number, $s$, decides how short an event can be before the model misses it. Our interactive is built around it.
+Look at the residual image above: it is mostly blank. There is not much to say, which is why 8 tokens can be enough.
 
-### Inside the Δ-Encoder
+### Step 2: combine 30 notes into one
+
+Video usually has 30 frames every second. Reading 30 notes per second would still be a lot. But you cannot just skip 29 of them, because each note only makes sense right after the one before it. (*"Move 1 more step right"* is useless if you missed the first 29 steps.)
+
+So CoPE **adds up** 30 small changes into one big change: *"over this second, it moved 30 steps right."* This is called **fusion**, and the number of notes combined is $s$.
+
+```math
+\text{tokens per group} = \underbrace{k \times 196}_{\text{full pictures}} + \underbrace{\left(\tfrac{240}{s} - k\right) \times 8}_{\text{change notes}}
+```
+
+There are 240 frames in 8 seconds, and $k$ is how many full pictures we keep per group (1, 2 or 4).
+
+- Combine 30 at a time ($s = 30$, the paper's choice): $196 + 7 \times 8 = 252$ tokens.
+- Combine nothing ($s = 1$): $196 + 239 \times 8 = 2{,}108$ tokens. That sees everything but soon overflows the LLM's memory.
+
+**This one number, $s$, decides how short a moment can be before the model misses it.** Our interactive is built around it.
+
+### Step 3: turn the change into 8 tokens
 
 ![Two branches. Motion vectors go through an MLP, residuals through a ResNet-18. Each then goes through a 4-layer transformer with 4 learned queries.](figures/delta_encoder.png)
 
-```math
-\tau_{tok} = \theta_{motion}(\text{MLP}(\tau)) \in \mathbb{R}^{4 \times d}
-\qquad
-\delta_{tok} = \theta_{residual}(\text{ResNet}(\delta)) \in \mathbb{R}^{4 \times d}
-```
+The Δ-Encoder has two sides, one for motion and one for residuals. Each side does two things:
+
+1. **Describe each area.** Cut the frame into a 14 × 14 grid and describe each of the 196 squares. Motion uses a small neural network (an *MLP*). Residuals use a small image network (*ResNet-18*).
+2. **Summarize.** Shrink those 196 descriptions down to 4 tokens.
+
+The summary step is the clever bit. Picture 4 reporters walking into a room of 196 witnesses. Each reporter listens to everyone, decides what matters, and writes one note. Then the witnesses go home and we keep the 4 notes. In the model, the reporters are called **learned queries**, and the listening is **attention**, the same tool every transformer uses.
+
+4 motion tokens plus 4 residual tokens make 8:
 
 ```math
-X_P = [\,\tau_{tok}\,;\,\delta_{tok}\,] \in \mathbb{R}^{8 \times d}, \qquad d = 1152
+\tau_{tok} = \text{Transformer}(\text{MLP}(\tau)) \qquad
+\delta_{tok} = \text{Transformer}(\text{ResNet}(\delta)) \qquad
+X_P = [\,\tau_{tok}\,;\,\delta_{tok}\,]
 ```
 
-Each branch turns its input into a 14 × 14 grid of features (for a 224 × 224 frame), then has to get 196 grid positions down to 4 tokens. It does that with **learned queries**: 4 extra trainable tokens placed in the same sequence as the grid. After 4 layers of self-attention those 4 have read the whole grid, and everything else is thrown away.
+Each token is a list of 1,152 numbers. That is the same size the vision encoder produces, so the LLM can read both kinds side by side.
 
-### Pseudocode
+### The whole thing as pseudocode
 
 ```text
-INPUT   compressed video, text question, keyframes per group k, fusion window s
-OUTPUT  answer
+INPUT   a video file and a question
+CHOOSE  k = full pictures per group,  s = how many change notes to combine
 
-X = []
-for each 8-second group (at most 64, sampled evenly if there are more):
-    for each slot of s frames in the group:
-        if this slot is one of the k keyframes:
-            X += VisionEncoder(full image)             # 196 tokens, expensive
+tokens = []
+for each 8-second group (64 groups at most):
+    for each slot of s frames:
+        if this slot gets a full picture:
+            tokens += VisionEncoder(picture)           # 196 tokens, slow
         else:
-            tau, delta = fuse(the s P-frames)          # total change since the last slot
-            g_m = MLP(patchify_16x16(scale(tau)))      # 196 x d grid
-            g_r = ResNet18(delta)                      # 196 x d grid
-            t_m = Transformer([4 queries ; g_m])[:4]   # 4 tokens
-            t_r = Transformer([4 queries ; g_r])[:4]   # 4 tokens
-            X += [t_m ; t_r]                           # 8 tokens, cheap
-return LLM([X ; question])                             # an ordinary, unchanged LLM
+            motion, fix = combine(the s change notes)
+            a = MLP(motion cut into 16x16 squares)     # 196 descriptions
+            b = ResNet18(fix)                          # 196 descriptions
+            tokens += Transformer(4 queries + a), keep the 4 queries    # 4 tokens
+            tokens += Transformer(4 queries + b), keep the 4 queries    # 4 tokens
+answer = LLM(tokens + question)                        # the LLM is not changed
 
-fuse(P-frames 1..s):                                   # our version; the paper gives no recipe
-    origin[i] = i ;  total[i] = 0
-    for each (tau, delta) in order:
-        origin[i] = origin[i - tau[i]]                 # where did this pixel start?
-        total[i]  = total[i - tau[i]] + delta[i]       # what corrections did it collect?
-    return (i - origin[i],  total)
+
+combine(notes):                                        # follow each pixel back in time
+    start[i] = i                                       # where pixel i began
+    total[i] = 0                                       # fixes it has collected
+    for each (motion, fix) in order:
+        start[i] = start[i - motion[i]]
+        total[i] = total[i - motion[i]] + fix[i]
+    return  (i - start[i]),  total
 ```
 
-Working versions: [`cope_core.py`](code/cope_core.py) has the token math, the codec step and fusion. [`delta_encoder.py`](code/delta_encoder.py) has the Δ-Encoder in PyTorch. Our tests check that one fused P-frame rebuilds a frame **exactly** as well as decoding all the steps, and that skipping P-frames does not.
+The paper does not spell out how it combines notes, so `combine` is our version. Our tests show it works: combining 8 notes rebuilds the last picture **exactly**, and skipping notes does not.
 
-### How it is trained
+You can run all of this: [`cope_core.py`](code/cope_core.py) has the token math and `combine`, and [`delta_encoder.py`](code/delta_encoder.py) has the Δ-Encoder.
 
-1. **Teach the Δ-Encoder to speak the vision encoder's language.** Two helper transformers copy the codec: the first "moves" the previous frame's image tokens using $\tau_{tok}$, the second adds $\delta_{tok}$. The result should match what the frozen vision encoder says about the real frame:
+### How it learns
+
+Training happens in two stages.
+
+**Stage 1: learn to speak the same language.** The LLM already understands the vision encoder's tokens. So the Δ-Encoder practices: given the last picture and a change note, can it match what the vision encoder would say about the *real* next picture? The score is the average squared difference, and lower is better:
 
 ```math
-\mathcal{L} = \frac{1}{M}\sum_{j=1}^{M}\left\lVert X_I^{(t)}(j) - \hat{X}_P^{(t)}(j) \right\rVert_2^2
+\text{error} = \frac{1}{196}\sum_{j=1}^{196}\left\lVert\, \text{real}_j - \text{predicted}_j \right\rVert^2
 ```
 
-2. **Drop the helpers and fine-tune the whole model** on 1.39M video questions with the normal next-token loss.
+**Stage 2: practice the real job.** The whole model is trained on 1.39 million questions about videos.
 
-### How this connects to the transformers we studied
+### What this has to do with transformers
 
-- **The LLM does not change.** It reads one sequence with 196-token and 8-token pieces in time order. All of the new work is in what gets fed to it.
-- **Fewer tokens help more than once.** Self-attention compares every token with every other token, so 12,544 → 2,016 visual tokens means about 39 times fewer visual token pairs while reading the prompt. The KV cache shrinks in direct proportion to the tokens.
-- **The vision encoder is a transformer too.** A 64-second clip needs 8 passes through it instead of 64. That is why the first answer token arrives so much sooner.
-- **Learned queries are a tool you can reuse.** Whenever you need a fixed, small number of tokens from a big input, add a few trainable tokens, let attention fill them, and keep only those.
+- **The LLM itself does not change.** Everything new happens in what we feed it.
+- **Fewer tokens help a lot.** In a transformer, every token looks at every other token. For a 64-second video, CoPE has about 6 times fewer tokens, so there are about **39 times fewer pairs** to compare ($6.2^2 \approx 39$). The memory it needs (the *KV cache*) also shrinks about 6 times.
+- **The slow part runs less.** A 64-second video needs the vision encoder 8 times instead of 64. That is why the answer starts so much sooner.
+- **You can reuse the reporter trick.** Any time you have a lot of input and want a short summary, add a few learned queries and keep only those.
 
 ## 4. Results
 
-All numbers here are the paper's. We could not rerun the model.
+All numbers here are the paper's, since there is no released model to run. *PerceptionTest*, *NExT-QA* and *ActivityNet-QA* are tests made of questions about videos. Accuracy is the percentage the model gets right.
 
-**Accuracy against tokens.** At the same number of keyframes, CoPE beats LLaVA-Video on all three benchmarks in Table 1. Against LLaVA-Video with all 64 frames, it depends:
+**Is it as accurate?** When both models get the same number of full pictures, CoPE wins on all three tests. When LLaVA-Video gets all 64 pictures, it depends on the test:
 
 ![PerceptionTest: CoPE passes the full baseline with 2 and 4 keyframes. NExT-QA: it stays below the full baseline at every setting.](figures/accuracy.png)
 
@@ -169,11 +207,11 @@ All numbers here are the paper's. We could not rerun the model.
 | CoPE, 2 keyframes per group | 68.7 (11.3%) | 80.4 (18.6%) | 63.6 (50.4%) |
 | CoPE, 4 keyframes per group | **70.3** (20.1%) | 82.1 (33.5%) | **64.8** (91.7%) |
 
-**Speed.** Time to the first token falls from **2.39 s to 0.33 s** with 1 keyframe per group (0.90 s with 4). Time for a full 64-token answer falls from 3.78 s to 1.66 s.
+**Is it faster?** Yes. The wait before the answer starts drops from **2.39 seconds to 0.33 seconds** in the cheapest setting (0.90 with 4 keyframes). A full short answer takes 1.66 seconds instead of 3.78.
 
-**Breadth.** The paper tests 14 benchmarks. It reports the best open-source scores on several about motion and time, such as TempCompass, TOMATO and CVRR-ES. It is not a clean sweep: on MVBench it improves on LLaVA-Video by about 3 points but trails the top models.
+**Does it hold up elsewhere?** The paper uses 14 tests in total. Among open models, CoPE scores best on several that are about motion and timing (TempCompass, TOMATO, CVRR-ES). It does not win everything: on MVBench it beats LLaVA-Video by about 3 points but is behind the top models.
 
-**How we read it:** the model is not outperforming everywhere. It is achieving more while using less, and that matters because every token costs time and money.
+**How we read it:** CoPE is not better everywhere. It achieves more while using less, and that matters because every token costs time and money.
 
 ## 5. Our critique
 
@@ -181,35 +219,35 @@ All numbers here are the paper's. We could not rerun the model.
 
 ### The headline number comes from the smallest setting
 
-"Up to 93% fewer tokens" is real. But it comes from 1 keyframe per group on one benchmark, PerceptionTest, and there **accuracy drops from 67.9 to 65.5**. The clips in that test are short, yet the baseline still spends 64 frames on each one, so there is a lot to save.
+"Up to 93% fewer tokens" is real. But it comes from the cheapest setting on one test, PerceptionTest, and there **accuracy drops from 67.9 to 65.5**. The clips in that test are short, yet the older method still uses 64 pictures for each one, so there is a lot to save.
 
-- To beat the full baseline there, CoPE needs at least 2 keyframes per group (68.7, saving about **89%**). Its best score takes 4 (70.3, saving about **80%**).
-- On NExT-QA it **never catches** the full baseline.
+- To beat the older method there, CoPE needs at least 2 full pictures per group (68.7, saving about **89%**). Its best score takes 4 (70.3, saving about **80%**).
+- On NExT-QA it **never catches** the older method with all 64 pictures.
 - On a 64-second video, our own math gives **84%**.
 
-So 93% fewer tokens and better accuracy than the full baseline are both true, but not at the same setting.
+So "93% fewer tokens" and "better accuracy" are both true, but not at the same setting.
 
 ### Much of the gain may come from extra training
 
-On PerceptionTest with the same 4 keyframes, CoPE beats LLaVA-Video by 6.7 points. But take away the P-frame tokens, and it still wins by 4.5 (Table H.4). So **about two thirds of that gain comes from the extra training, not from the new tokens.**
+On PerceptionTest, with the same 4 full pictures per group, CoPE beats LLaVA-Video by 6.7 points. But take away the change notes, the whole point of the paper, and it still wins by 4.5 (Table H.4). So **about two thirds of that gain comes from the extra training, not from the new tokens.**
 
 ![PerceptionTest: 4.5 points remain without the P-frame tokens and 2.2 come from them. NExT-QA: 0.3 and 1.3.](figures/gain_split.png)
 
 This does not hold everywhere. On NExT-QA most of the (smaller) gain does come from the tokens.
 
-**The missing test** is LLaVA-Video with that same extra training. The paper's explanation is that training with codec data teaches the model better temporal habits. That may be true, but without this comparison we cannot separate it from more training on the same kind of data.
+**The missing test** is LLaVA-Video with that same extra training. Think of two students, where one got a new textbook *and* extra tutoring. If that student scores higher, you cannot tell which one helped. The authors think the new data taught the model to follow time better. That may be true, but this test would show it.
 
 ### Real video is messier
 
-Every clip was **re-encoded first**, into a format with no B-frames (frames predicted from both the past and the future). A lot of real video does use B-frames. So "just read the compressed file" is not yet what happens, and **we did not find a cost reported for the re-encoding step**. The authors do list B-frame support as a limitation.
+Every video was **converted first**, into a format with no *B-frames*. (A B-frame is a change note that looks at both the past and the future.) A lot of real video does use B-frames. So the model cannot yet just read any file you hand it, and **we did not find a cost reported for that conversion**. The authors do list B-frames as a limitation.
 
 ### It is hard to check
 
-Training took about **21,000 GPU hours**, and we found no released code or weights (December 2026). That makes it hard for anyone else to check the paper's findings.
+Training took about **21,000 GPU hours** (64 high-end graphics cards running for two weeks), and we found no released code or model (December 2026). That makes it hard for anyone else to check the paper's findings.
 
 ### Our take
 
-**The core idea is strong.** Video is already compressed, so use that. **The speedup is convincing**, because it follows directly from doing less work. **The accuracy claim needs one more experiment.**
+**The core idea is strong.** Video is already compressed, so use that. **The speedup is convincing**, because the model simply does less work. **The accuracy claim needs one more experiment.**
 
 ## 6. Your turn
 
@@ -226,7 +264,7 @@ Open the [interactive](https://dhahami.github.io/cope-videolm-explained/), or do
 ### The question
 
 > A lecture is static for minutes. But every so often something matters for only **0.4 seconds**, like a slide flipping.
-> $s = 30$ misses it. $s = 1$ floods the context.
+> Looking once per second ($s = 30$) misses it. Looking at every frame ($s = 1$) fills up the LLM's memory.
 >
 > **How would you change the method to catch those moments within the budget? What signal would you use, and how could it go wrong?**
 
@@ -237,37 +275,37 @@ Take 30 seconds. Where would you spend your tokens?
 
 <br>
 
-**Use the codec's own motion signal to split adaptively.** The codec already tells us where things change. Fuse widely while the video is quiet, and split only the seconds where motion spikes. Keep the spacing **no wider than the event**, or the samples can step right over it.
+**Use the video's own motion signal.** The file already tells us where things change. While nothing moves, combine lots of notes into one. When motion jumps, stop combining and look closely at that second. Keep the gap between looks **no longer than the event**, or we can step right over it.
 
 | Policy (8-minute lecture, 4 important moments) | Tokens | Caught |
 |---|---:|---:|
-| Never split | 15,120 | 0 of 4 |
-| Always split | 126,480 (context full at 2:04) | 1 of 4 |
-| Split above a threshold of 0.40 | 16,512 | 3 of 4 |
-| Split above 0.15 | 24,632 | 4 of 4 |
-| Split above 0.15, every 5 frames | **16,760** | **4 of 4** |
+| Never look closely | 15,120 | 0 of 4 |
+| Always look closely | 126,480 (context full at 2:04) | 1 of 4 |
+| Only when motion is above 0.40 | 16,512 | 3 of 4 |
+| Only above 0.15 | 24,632 | 4 of 4 |
+| Only above 0.15, checking every 5 frames | **16,760** | **4 of 4** |
 
 ![Step 3 with the threshold at 0.40](figures/interactive_step3.png)
 
 **What goes wrong?** Motion is not importance.
 
 - Camera shake looks like a slide flip, so we waste tokens on it.
-- One changed word on a slide hides in the noise. To catch it we had to lower the threshold, and then 37 of the 41 seconds we split held nothing important.
-- The model was trained with a fixed $s$, so changing it on the fly is new to it.
+- One changed word on a slide hides in the noise. To catch it we had to lower the bar, and then 37 of the 41 seconds we looked at closely held nothing important.
+- The model only ever practiced with one fixed $s$, so changing it on the fly is new to it.
 
-The authors list adaptive fusion as future work. This particular policy is our proposal, not theirs, and the lecture and its motion signal are made up to show the idea.
+The authors list this kind of flexible combining as future work. This particular policy is our proposal, not theirs, and the lecture and its motion signal are made up to show the idea.
 
 </details>
 
 ## 7. What you can do with it
 
-**Where it fits:** long or live video where you need a quick answer and cannot afford to skip most of it, such as lectures, sports, security footage or robot cameras. **Where to be careful:** very short events (under a second at the default setting), and video you would have to re-encode first.
+**Where it fits:** long or live video where you want a quick answer without skipping most of it, such as lectures, sports, security footage or robot cameras. **Where to be careful:** very short events (under a second at the default setting), and video you would have to convert first.
 
 **Worth investigating next:**
 
-1. Run the missing test: fine-tune LLaVA-Video on the same data without the P-frame tokens.
-2. Measure the full time, including re-encoding, on ordinary phone and web video.
-3. Train with a mix of fusion windows. The paper's own Table H.5 hints at why: going from 1 to 2 samples per second helped, but 3 did slightly worse, and the authors suspect that is because the model only ever trained at 1.
+1. Run the missing test: give LLaVA-Video the same extra training, without the change notes.
+2. Time the whole process, including the conversion step, on ordinary phone and web video.
+3. Train with different values of $s$. In the paper, looking 2 times per second instead of 1 helped, but 3 times did slightly worse. The authors suspect that is because the model only ever practiced with 1 (Table H.5).
 
 ## 8. Run the code
 
@@ -284,10 +322,11 @@ python make_figures.py    # redraws the diagrams and charts
 index.html     the interactive (one file, no dependencies)
 code/          codec step, fusion, token math, Delta-Encoder, tests, figure script
 figures/       diagrams, charts and screenshots
-media/         narrated recording of interactive steps 2 and 3
+watch.html     plays our presentation
+media/         our presentation, plus a narrated recording of steps 2 and 3
 ```
 
-**What our code is not.** It does not run CoPE-VideoLM or predict accuracy, because there are no weights to run. It teaches the mechanism. One thing we could not match: the paper says the Δ-Encoder has under 15M parameters, but building it as the appendix describes (two 4-layer transformers at width 1152 plus a ResNet-18) gives us about 141M. The real model must differ in a detail that is not written down.
+**What our code is not.** It is not the real CoPE-VideoLM, because no trained model has been released. It shows how the pieces work, with random starting values. One thing we could not match: the paper says the Δ-Encoder has under 15 million parameters (adjustable numbers), but building it the way the appendix describes gives us about 141 million. The real one must differ in some way that is not written down.
 
 ## 9. References
 
