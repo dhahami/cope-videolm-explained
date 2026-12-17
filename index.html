@@ -1,0 +1,829 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>CoPE-VideoLM: what does it save, and what does it give up?</title>
+<style>
+  :root{
+    --bg:#fafaf8; --card:#fff; --ink:#1c1c1a; --muted:#6b6b66; --line:#e3e3dd;
+    --iframe:#2b6cb0; --delta:#d9822b; --bad:#c0392b; --good:#2f855a;
+    --ev:#7c5cbf; --ev2:#d6336c;
+  }
+  @media (prefers-color-scheme:dark){
+    :root{--bg:#161615; --card:#201f1e; --ink:#eeeeea; --muted:#a3a39c; --line:#33322f;
+      --iframe:#63a4ea; --delta:#f0a35a; --bad:#ee7a6b; --good:#6fcf97; --ev:#a58be0; --ev2:#f06595;}
+  }
+  *{box-sizing:border-box}
+  body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.5 system-ui,-apple-system,Segoe UI,Roboto,sans-serif}
+  main{max-width:860px;margin:0 auto;padding:20px 16px 56px}
+  h1{font-size:1.55rem;line-height:1.2;margin:0 0 10px}
+  h2{font-size:1.15rem;margin:0}
+  p{margin:0 0 10px}
+  a{color:var(--iframe)}
+  .sub{color:var(--muted)}
+  .small{font-size:.82rem;color:var(--muted)}
+  .purpose{border:1px solid var(--line);background:var(--card);border-radius:12px;padding:14px 16px}
+  .purpose .meta{display:block;margin-top:6px;font-size:.85rem;color:var(--muted)}
+  .card{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:16px;margin-top:16px}
+  .stephead{display:flex;align-items:center;gap:10px;margin-bottom:10px}
+  .num{display:inline-flex;align-items:center;justify-content:center;width:28px;height:28px;border-radius:50%;background:var(--iframe);color:#fff;font-weight:700;font-size:.95rem;flex:none}
+  .guide{display:grid;grid-template-columns:1fr 1fr;gap:12px;background:color-mix(in srgb,var(--iframe) 7%,transparent);border-radius:10px;padding:12px 14px;margin-bottom:14px;font-size:.93rem}
+  @media(max-width:620px){.guide{grid-template-columns:1fr}}
+  .guide > div > b{display:block;margin-bottom:2px}
+  .guide ol,.guide ul{margin:0;padding-left:20px}
+  .drop{display:block;border:2px dashed var(--line);border-radius:12px;padding:20px 16px;text-align:center;cursor:pointer;position:relative}
+  .drop.over,.drop:focus-within{border-color:var(--iframe);background:color-mix(in srgb,var(--iframe) 8%,transparent)}
+  .drop input{position:absolute;opacity:0;width:1px;height:1px}
+  .drop strong{display:block}
+  video{max-width:100%;max-height:170px;border-radius:8px;margin-top:10px;display:none}
+  .row{display:flex;flex-wrap:wrap;gap:14px;align-items:flex-end}
+  label.f{display:flex;flex-direction:column;gap:4px;font-size:.85rem;color:var(--muted)}
+  input[type=number],select{font:inherit;padding:8px 10px;border:1px solid var(--line);border-radius:8px;background:var(--card);color:var(--ink);min-width:100px}
+  input[type=range]{accent-color:var(--iframe)}
+  button{font:inherit;color:var(--ink);cursor:pointer}
+  button.chip,.seg label{font-size:.9rem;padding:6px 12px;border:1px solid var(--line);border-radius:999px;background:var(--card)}
+  button.chip:hover{border-color:var(--iframe)}
+  .chips{display:flex;flex-wrap:wrap;gap:8px;margin-top:10px}
+  .seg{display:flex;gap:8px}
+  .seg input{position:absolute;opacity:0}
+  .seg label{cursor:pointer}
+  .seg label:has(input:checked){border-color:var(--iframe);background:color-mix(in srgb,var(--iframe) 12%,transparent);font-weight:600}
+  .seg label:has(input:focus-visible){outline:2px solid var(--iframe)}
+  .btn{padding:9px 16px;border-radius:10px;border:1px solid var(--iframe);background:var(--iframe);color:#fff;font-weight:600}
+  .btn[disabled]{opacity:.5;cursor:default}
+  .btn.ghost{background:transparent;color:var(--ink);border-color:var(--line)}
+  .btn.sm{padding:6px 12px;font-size:.9rem}
+  .transport{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin:8px 0}
+  .transport input[type=range]{flex:1;min-width:150px}
+  .transport select{min-width:0;padding:6px 8px}
+  .transport .clock{font-variant-numeric:tabular-nums;min-width:92px;text-align:right}
+  .bar{margin:10px 0}
+  .bar .top{display:flex;justify-content:space-between;gap:8px;font-size:.92rem;flex-wrap:wrap}
+  .track{position:relative;height:20px;background:color-mix(in srgb,var(--line) 60%,transparent);border-radius:6px;overflow:hidden;margin-top:4px}
+  .fill{height:100%;border-radius:6px}
+  .marker{position:absolute;top:0;bottom:0;width:0;border-left:2px dashed var(--ink);opacity:.8}
+  .warn{color:var(--bad)}
+  .callout{border-left:4px solid var(--delta);padding:8px 12px;margin-top:10px;background:color-mix(in srgb,var(--delta) 8%,transparent);border-radius:0 8px 8px 0}
+  table{width:100%;border-collapse:collapse;font-size:.92rem;font-variant-numeric:tabular-nums}
+  th,td{text-align:right;padding:7px 6px;border-bottom:1px solid var(--line)}
+  th:first-child,td:first-child{text-align:left}
+  th{font-weight:600;color:var(--muted);font-size:.8rem}
+  .strip{display:flex;gap:2px;height:30px;margin:6px 0 4px}
+  .strip div{border-radius:4px;display:flex;align-items:center;justify-content:center;font-size:.7rem;color:#fff;min-width:5px;overflow:hidden}
+  .strip .i{background:var(--iframe)} .strip .d{background:var(--delta)}
+  .legend{display:flex;gap:14px;font-size:.85rem;color:var(--muted);flex-wrap:wrap}
+  .sw{display:inline-block;width:10px;height:10px;border-radius:2px;margin-right:5px}
+  details{margin-top:12px} details summary{cursor:pointer;color:var(--muted)}
+  code{background:color-mix(in srgb,var(--line) 70%,transparent);padding:1px 5px;border-radius:4px;font-size:.9em}
+  .evgrid{display:grid;grid-template-columns:repeat(auto-fill,minmax(240px,1fr));gap:8px;margin:10px 0}
+  .ev{display:flex;justify-content:space-between;align-items:center;gap:8px;text-align:left;border:1px solid var(--line);border-radius:10px;padding:8px 10px;background:var(--card)}
+  button.ev[aria-pressed=true]{border-color:var(--bad);background:color-mix(in srgb,var(--bad) 10%,transparent)}
+  .ev .st{font-size:.8rem;color:var(--muted);text-align:right}
+  .ev .ok{color:var(--good)} .ev .no{color:var(--bad)} .ev .mid{color:var(--delta)}
+  svg.tl{width:100%;display:block;margin-top:6px;touch-action:pan-y;user-select:none;-webkit-user-select:none}
+  svg.tl text{fill:var(--muted);font-size:12px;font-family:inherit}
+  .grab{cursor:grab} .grab:active{cursor:grabbing}
+  .qbox{font-size:1.02rem;border-left:4px solid var(--iframe);padding:6px 14px;margin:8px 0 12px}
+  .tiles{display:grid;grid-template-columns:repeat(auto-fit,minmax(230px,1fr));gap:10px;margin:10px 0}
+  .tile{border:1px solid var(--line);border-radius:10px;padding:10px 12px}
+  .tile .big{font-size:1.4rem;font-weight:700;font-variant-numeric:tabular-nums;line-height:1.2}
+  #ans{display:none;margin-top:12px}
+  #ans ul{margin:6px 0 0;padding-left:20px}
+  #ans li{margin-bottom:6px}
+</style>
+</head>
+<body>
+<main>
+  <header>
+    <h1>CoPE-VideoLM: what does codec-based tokenization save, and what does it give up?</h1>
+    <div class="purpose">
+      <b>The question this tool answers:</b> a video LLM has to fit every frame's tokens into a fixed context window. How many tokens does <i>your</i> video cost with standard sampling vs. CoPE's codec tokens, and what slips through when the representation gets that cheap?
+      <span class="meta">Three short steps, about 3 minutes. Your video never leaves your device; only its length is read.</span>
+      <span class="meta"><a href="https://microsoft.github.io/CoPE/">Original project page</a> · <a href="https://arxiv.org/abs/2602.13191">Paper (arXiv 2602.13191)</a> · <a href="https://github.com/dhahami/cope-videolm-explained#readme">Our write-up and code</a></span>
+    </div>
+  </header>
+
+  <!-- STEP 1 -->
+  <section class="card" aria-labelledby="h1s">
+    <div class="stephead"><span class="num">1</span><h2 id="h1s">See the cost</h2></div>
+    <div class="guide">
+      <div><b>Try this</b><ol>
+        <li>Tap below to choose a video, or press “64 s”.</li>
+        <li>Press “1 hour”.</li>
+        <li>Switch keyframes per GOP from 1 to 4.</li></ol></div>
+      <div><b>Notice</b><ul>
+        <li>Which bar crosses the dashed context-window line, and what the 64-frame baseline gives up to stay under it (“1 frame every N s”).</li>
+        <li>Extra keyframes add full-image detail but cost tokens: 196 per I-frame vs. 8 per fused P-frame.</li></ul></div>
+    </div>
+
+    <label class="drop" id="drop">
+      <input type="file" id="file" accept="video/*">
+      <strong>Tap to choose a video, or drag one here</strong>
+      <span class="sub">Camera roll works. Nothing is uploaded.</span>
+      <video id="preview" muted playsinline controls preload="metadata"></video>
+    </label>
+    <p id="fileMsg" class="small" role="status" aria-live="polite" style="margin-top:8px"></p>
+
+    <div class="row">
+      <label class="f">Video length (seconds)
+        <input type="number" id="dur" min="1" max="36000" step="1" value="64">
+      </label>
+      <fieldset style="border:0;padding:0;margin:0">
+        <legend class="small" style="padding:0;margin-bottom:4px">Keyframes per 8-second GOP</legend>
+        <div class="seg">
+          <label><input type="radio" name="k" value="1" checked><span>1</span></label>
+          <label><input type="radio" name="k" value="2"><span>2</span></label>
+          <label><input type="radio" name="k" value="4"><span>4</span></label>
+        </div>
+      </fieldset>
+      <label class="f">Context window
+        <select id="ctx">
+          <option value="32768" selected>32K tokens</option>
+          <option value="65536">64K tokens</option>
+          <option value="131072">128K tokens</option>
+        </select>
+      </label>
+    </div>
+    <div class="chips" aria-label="Length presets">
+      <button class="chip" data-s="10">10 s</button>
+      <button class="chip" data-s="64">64 s</button>
+      <button class="chip" data-s="300">5 min</button>
+      <button class="chip" data-s="3600">1 hour</button>
+    </div>
+
+    <div id="bars" style="margin-top:14px" aria-live="polite"></div>
+    <div class="callout" id="takeaway"></div>
+
+    <details>
+      <summary>More detail: KV cache, vision-encoder passes, one GOP, assumptions</summary>
+      <table id="tbl" style="margin-top:10px"></table>
+      <p class="small" style="margin-top:8px">KV cache = 2 (K and V) × layers × KV heads × head dim × 2 bytes, per token. “Vision-encoder passes” counts frames sent through the expensive image encoder, the main reason time-to-first-token drops.</p>
+      <p style="margin-top:12px"><b>One 8-second GOP</b> <span class="small">(widths proportional to tokens)</span></p>
+      <div class="small">Standard VideoLM, 1 FPS</div><div class="strip" id="stripStd"></div>
+      <div class="small">CoPE-VideoLM</div><div class="strip" id="stripCope"></div>
+      <div class="legend">
+        <span><i class="sw" style="background:var(--iframe)"></i>I-frame (full image, M tokens)</span>
+        <span><i class="sw" style="background:var(--delta)"></i>fused P-frames (motion + residual, N tokens)</span>
+      </div>
+      <p style="margin-top:14px"><b>Assumptions</b> <span class="small">(M, N and the GOP setup are from the paper; the model-size values are our assumption for a Qwen2-7B-sized model with an fp16 cache)</span></p>
+      <div class="row" style="margin-top:6px">
+        <label class="f">Tokens per I-frame (M)<input type="number" id="M" value="196" min="1"></label>
+        <label class="f">Tokens per P-frame (N)<input type="number" id="N" value="8" min="1"></label>
+        <label class="f">Baseline frame cap<input type="number" id="cap" value="64" min="1"></label>
+        <label class="f">LLM layers<input type="number" id="layers" value="28" min="1"></label>
+        <label class="f">KV heads<input type="number" id="kvh" value="4" min="1"></label>
+        <label class="f">Head dim<input type="number" id="hd" value="128" min="1"></label>
+      </div>
+    </details>
+  </section>
+
+  <!-- STEP 2 -->
+  <section class="card" aria-labelledby="h2s">
+    <div class="stephead"><span class="num">2</span><h2 id="h2s">Watch what each method sees</h2></div>
+    <div class="guide">
+      <div><b>Try this</b><ol>
+        <li>Tap the events you think the 64-frame baseline will <b>miss</b>.</li>
+        <li>Press “Reveal and play” and watch the playhead sweep the video.</li>
+        <li>Drag the pink event (or use its sliders) to place your own, and change the fusion window <code>s</code>.</li></ol></div>
+      <div><b>Notice</b><ul>
+        <li>CoPE samples once a second, the baseline once every 7.5 s, so CoPE catches mid-length events the baseline steps over.</li>
+        <li>An event shorter than the sample spacing still slips through. Shrinking <code>s</code> catches it, but watch the context window fill: anything after “context full” never reaches the LLM.</li></ul></div>
+    </div>
+
+    <p class="sub">A synthetic 8-minute video has six events. The baseline samples 64 frames evenly. CoPE uses 1 keyframe per GOP, with P-frames fused every <code>s</code> frames.</p>
+    <div class="evgrid" id="evgrid" role="group" aria-label="Events: tap the ones the baseline will miss"></div>
+    <div class="row" style="margin:6px 0">
+      <button class="btn" id="reveal">Reveal and play</button>
+      <span id="score" class="small" role="status" aria-live="polite"></span>
+    </div>
+
+    <div id="lab2" style="display:none">
+      <div id="transport2"></div>
+      <div class="small" style="margin-top:4px">Tokens sitting in the LLM's context as the video plays</div>
+      <div id="meter2"></div>
+    </div>
+
+    <svg class="tl" id="tl" height="196" role="img" aria-label="Timeline of an 8-minute video showing six events, a movable seventh event, and the sample times of each method"></svg>
+
+    <div id="sctl" style="display:none">
+      <div class="row" style="margin-top:8px">
+        <label class="f">Fusion window s (P-frames fused per slot)
+          <select id="s">
+            <option value="1">s = 1 (every frame, 30 per second)</option>
+            <option value="5">s = 5 (6 per second)</option>
+            <option value="15">s = 15 (2 per second)</option>
+            <option value="30" selected>s = 30 (1 per second, the paper's setting)</option>
+            <option value="60">s = 60 (1 per 2 seconds)</option>
+            <option value="120">s = 120 (1 per 4 seconds)</option>
+          </select>
+        </label>
+        <label class="f">Your event: start <output id="cStartV">150 s</output>
+          <input type="range" id="cStart" min="0" max="480" step="0.1" value="150" aria-label="Your event start time in seconds">
+        </label>
+        <label class="f">Your event: length <output id="cLenV">3 s</output>
+          <input type="range" id="cLen" min="0.1" max="30" step="0.1" value="3" aria-label="Your event length in seconds">
+        </label>
+      </div>
+      <div class="callout" id="tlTokens" aria-live="polite"></div>
+    </div>
+    <p class="small" style="margin-top:10px">Toy model: an event counts as “seen” if at least one sample inside the context window lands in it. It shows temporal coverage, not accuracy, and it simplifies how a fused P-slot summarizes the frames before it. When the context fills, the toy simply drops what follows; a real system would subsample instead.</p>
+  </section>
+
+  <!-- STEP 3 -->
+  <section class="card" aria-labelledby="h3s">
+    <div class="stephead"><span class="num">3</span><h2 id="h3s">Your turn to design</h2></div>
+    <div class="qbox">
+      A lecture recording is static for minutes, but every so often something matters for only <b>0.4 seconds</b> (a slide flips, a hand lifts a card). <code>s = 30</code> misses those moments. <code>s = 1</code> catches them but, as you saw, floods the context window, and you cannot enlarge the window.
+      <br><br><b>How would you change the method to catch the 0.4-second events within the budget? What signal would you use, and what could go wrong?</b>
+    </div>
+    <div class="guide">
+      <div><b>Try this</b><ol>
+        <li>Press “Never split”, then “Always split”, and compare tokens against the context line.</li>
+        <li>Drag the amber threshold line up and down: above it, a second gets split into many P-slots.</li>
+        <li>Change the split spacing, then try to catch <b>every</b> event marked 1–4.</li></ol></div>
+      <div><b>Notice</b><ul>
+        <li>How many tokens each choice costs, and which events it still misses.</li>
+        <li>Which event is the hardest to catch, and what catching it costs you. Why that one?</li></ul></div>
+    </div>
+
+    <div id="transport3"></div>
+    <div class="small">Codec motion energy per frame (synthetic), with the policy's token meter</div>
+    <div id="meter3"></div>
+    <svg class="tl" id="sig" height="214" role="img" aria-label="Motion energy over an 8-minute lecture with a draggable threshold and the seconds your policy splits"></svg>
+    <div class="row" style="margin-top:6px">
+      <label class="f">Threshold <output id="thrV">1.00</output>
+        <input type="range" id="thr" min="0" max="1" step="0.01" value="1" style="width:200px" aria-label="Motion-energy threshold for splitting">
+      </label>
+      <label class="f">Split spacing
+        <select id="sHi">
+          <option value="1" selected>every frame (s = 1)</option>
+          <option value="5">every 5 frames (s = 5)</option>
+          <option value="10">every 10 frames (s = 10)</option>
+          <option value="15">every 15 frames (s = 15)</option>
+        </select>
+      </label>
+      <button class="btn ghost sm" id="never">Never split</button>
+      <button class="btn ghost sm" id="always">Always split</button>
+    </div>
+    <div class="tiles" id="tiles3" aria-live="polite"></div>
+    <div class="evgrid" id="evgrid3"></div>
+    <p class="small">The signal and events are synthetic, and the adaptive-split policy is this page's own proposal, not the paper's method (the authors list adaptive fusion as future work).</p>
+
+    <div class="row" style="margin-top:14px">
+      <button class="btn ghost" id="think">Start 30-second thinking timer</button>
+      <button class="btn" id="showAns">Show one possible answer</button>
+      <span id="timer" class="small" role="timer" aria-live="off"></span>
+    </div>
+    <div id="ans">
+      <ul>
+        <li><b>Signal:</b> the codec already provides one for free. Static stretches have near-zero motion vectors and residuals, and a sudden 0.4 s event is a spike in both.</li>
+        <li><b>Adaptive fusion:</b> fuse widely while the signal is quiet and split around spikes. The spacing must be no longer than the event: a 0.4 s event needs samples at most 0.4 s apart. Each split second then costs only a few dozen tokens, versus 232 extra at <code>s = 1</code>.</li>
+        <li><b>What could go wrong:</b> motion is not importance. Camera shake and lighting changes look like spikes (events 5 and 6: wasted tokens), while a small, important change (event 4: one word on a slide) hides in the noise. Lowering the threshold to catch it splits many noise seconds. The model was also trained with a fixed <code>s</code>, so variable spacing is out of distribution and the LLM would need to know when each token happened.</li>
+        <li><b>Where this points:</b> the authors list motion- and content-adaptive fusion as future work, because a fixed window is suboptimal when motion varies.</li>
+      </ul>
+    </div>
+  </section>
+
+  <section class="card">
+    <details style="margin-top:0" open>
+      <summary><b>What this tool does not model</b></summary>
+      <ul class="small" style="margin-top:8px">
+        <li>It does not run CoPE-VideoLM or predict accuracy. It is a budget and coverage estimator built from the paper's configuration. We found no released weights or code to run (checked December 2026). It counts only the 196 and 8 visual tokens, not the small newline tokens the paper's appendix adds to each frame.</li>
+        <li>Headline numbers: at the paper's 64-second latency configuration (8 keyframes + 56 P-slots) the token count falls from 12,544 to 2,016, about 84%. The paper's “up to 93%” comes from a different case: PerceptionTest at 1 keyframe per GOP, where CoPE uses 6.9% of the baseline's tokens (Table 1). Those clips are short (about 3.4 eight-second groups on average, worked back from Table 1), yet the paper's baseline still spends 64 frames on each one. Step 1 will not show 93%, because here the standard method never samples more than one frame per second.</li>
+        <li>Past 512 s the paper samples 64 GOPs uniformly, so CoPE can use more tokens than the 64-frame baseline while seeing far more of the video.</li>
+        <li>Steps 2 and 3 use made-up events and a made-up motion signal to illustrate sampling spacing. Step 3's adaptive policy is a design exercise of this page, not something the paper implements.</li>
+      </ul>
+    </details>
+    <details>
+      <summary><b>How the numbers are computed</b></summary>
+      <p style="margin-top:8px">Effective sampling is 1 slot per second (s = 30). An 8-second GOP has <code>k</code> I-frames and <code>8 − k</code> fused P-slots, so <code>CoPE tokens = Σ over GOPs of (k·M + (8 − k)·N)</code>, with at most 64 GOPs. Standard tokens = frames × M. For a general fusion window, a GOP has <code>240 / s</code> slots, of which <code>k</code> are I-frames.</p>
+      <p class="small">Source: Sarkar et al., “CoPE-VideoLM: Leveraging Codec Primitives For Efficient Video Language Modeling,” arXiv 2602.13191.</p>
+    </details>
+  </section>
+</main>
+
+<script>
+// <logic>
+function compute(o){
+  const slots = Math.max(1, Math.ceil(o.duration));
+  const gopSec = 8;
+  const gopsAll = Math.ceil(slots / gopSec);
+  const sampled = gopsAll > o.maxGops;
+  const gops = Math.min(gopsAll, o.maxGops);
+  let I = 0, P = 0, covered = 0;
+  for (let g = 0; g < gops; g++) {
+    const s = sampled ? gopSec : Math.min(gopSec, slots - g * gopSec);
+    const kk = Math.min(o.k, s);
+    I += kk; P += s - kk; covered += s;
+  }
+  const kvPerTok = 2 * o.layers * o.kvHeads * o.headDim * 2;
+  const mk = (tokens, passes, seen) => ({tokens, passes, seen, kv: tokens * kvPerTok});
+  const capFrames = Math.min(o.cap, slots);
+  return {
+    slots, gops, gopsAll, sampled, kvPerTok,
+    capped: mk(capFrames * o.M, capFrames, capFrames),
+    dense:  mk(slots * o.M, slots, slots),
+    cope:   mk(I * o.M + P * o.N, I, covered),
+    I, P, covered
+  };
+}
+const VIDEO = 480, FPS = 30, NF = VIDEO * FPS;
+const EVENTS = [
+  {name:'Door slam',      t:33.2,  d:0.5},
+  {name:'Ball thrown',    t:121.3, d:2},
+  {name:'Person crosses', t:200,   d:4},
+  {name:'Hand-off',       t:290,   d:8},
+  {name:'Cooking step',   t:340,   d:20},
+  {name:'Scene cut',      t:421.2, d:1.2}
+];
+function baselineTimes(n){ n = n||64; return Array.from({length:n},(_,i)=>(i+0.5)*VIDEO/n); }
+function copeTimes(s){
+  const sp = s/30, slots = 240/s, t = [];
+  for (let g=0; g<VIDEO/8; g++) for (let j=0; j<slots; j++) t.push(8*g + j*sp);
+  return t;
+}
+function copeTokens480(s, k, M, N){ return (VIDEO/8) * (k*M + (240/s - k)*N); }
+// first sample inside an event: {t, ok} (ok = within context) or null if none
+function firstIn(times, cum, e, ctx){
+  for (let i=0;i<times.length;i++){
+    const t = times[i];
+    if (t > e.t + e.d + 1e-9) break;
+    if (t >= e.t - 1e-9) return {t, ok: cum[i] <= ctx};
+  }
+  return null;
+}
+// ----- Step 3 synthetic signal + policy -----
+const EV3 = [
+  {name:'Slide flips (strong)', t:95.2,  d:0.4, amp:0.85, important:true},
+  {name:'Slide flips (weak)',   t:211.5, d:0.4, amp:0.50, important:true},
+  {name:'Slide flips (medium)', t:377.2, d:0.4, amp:0.70, important:true},
+  {name:'One word changes',     t:330.3, d:0.4, amp:0.12, important:true},
+  {name:'Camera shake',         t:150,   d:2,   amp:0.60, important:false},
+  {name:'Lighting change',      t:300,   d:1,   amp:0.45, important:false}
+];
+const EMAX = 1.0;
+function genSignal(){
+  const E = new Float32Array(NF); let seed = 2024;
+  const rnd = () => { seed = (Math.imul(seed,1664525) + 1013904223) >>> 0; return seed/4294967296; };
+  for (let i=0;i<NF;i++) E[i] = 0.02 + 0.03*rnd();
+  for (let b=0;b<40;b++){ const c = Math.floor(rnd()*(NF-20)), len = 4+Math.floor(rnd()*6), amp = 0.07+0.13*rnd(); for (let j=0;j<len;j++) E[c+j] += amp; }
+  EV3.forEach(e=>{ const a = Math.round(e.t*FPS), b = Math.round((e.t+e.d)*FPS); for (let i=a;i<b;i++) E[i] += e.amp; });
+  for (let i=0;i<NF;i++) if (E[i] > EMAX) E[i] = EMAX;
+  return E;
+}
+function slotMaxes(E){
+  const m = new Float32Array(VIDEO);
+  for (let n=0;n<VIDEO;n++){ let mx = 0; for (let i=n*FPS;i<(n+1)*FPS;i++) if (E[i] > mx) mx = E[i]; m[n] = mx; }
+  return m;
+}
+function evalPolicy(slotMax, thr, sHi, M, N, ctx){
+  const sp = sHi/30, extra = 30/sHi - 1;
+  const times = [], cum = [], split = new Uint8Array(VIDEO); let run = 0;
+  for (let n=0;n<VIDEO;n++){
+    run += (n%8===0) ? M : N; times.push(n); cum.push(run);
+    if (slotMax[n] > thr){
+      split[n] = 1;
+      for (let j=1;j<=extra;j++){ run += N; times.push(n + j*sp); cum.push(run); }
+    }
+  }
+  let splitSec = 0, wasteSec = 0;
+  for (let n=0;n<VIDEO;n++) if (split[n]){
+    splitSec++;
+    const hasImportant = EV3.some(e => e.important && e.t < n+1 && e.t+e.d > n);
+    if (!hasImportant) wasteSec++;
+  }
+  const events = EV3.map(e => {
+    const f = firstIn(times, cum, e, ctx);
+    return {e, status: !f ? 'missed' : (f.ok ? 'seen' : 'out'), t: f ? f.t : null};
+  });
+  let ctxT = Infinity;
+  for (let i=0;i<cum.length;i++) if (cum[i] > ctx){ ctxT = times[i]; break; }
+  return {times, cum, split, splitSec, wasteSec, wasteTokens: wasteSec*extra*N, total: run, events, ctxT};
+}
+// </logic>
+
+const $ = id => document.getElementById(id);
+const fmt = n => Math.round(n).toLocaleString();
+const fmtBytes = b => b >= 1e9 ? (b/1e9).toFixed(2)+' GB' : (b/1e6).toFixed(b>=1e8?0:1)+' MB';
+const fmtDur = s => s>=3600 ? (s/3600).toFixed(1)+' h' : s>=120 ? (s/60).toFixed(1)+' min' : s+' s';
+const fmtClock = t => { t = Math.max(0, t); const m = Math.floor(t/60), s = Math.floor(t%60); return `${m}:${String(s).padStart(2,'0')}`; };
+const clamp = (x,a,b) => Math.max(a, Math.min(b, x));
+// number of sorted values <= t
+function bs(arr, t){ let lo = 0, hi = arr.length; while (lo < hi){ const mid = (lo+hi)>>1; if (arr[mid] <= t) lo = mid+1; else hi = mid; } return lo; }
+
+function state(){
+  return {
+    duration: Math.max(1, +$('dur').value || 1),
+    k: +document.querySelector('input[name=k]:checked').value,
+    M: Math.max(1, +$('M').value||196), N: Math.max(1, +$('N').value||8),
+    cap: Math.max(1, +$('cap').value||64), maxGops: 64,
+    layers: +$('layers').value||28, kvHeads: +$('kvh').value||4, headDim: +$('hd').value||128,
+    ctx: +$('ctx').value
+  };
+}
+
+/* ---------- transport (play / restart / speed / scrub), shared by steps 2 and 3 ---------- */
+function transportHTML(){
+  return `<div class="transport">
+    <button class="btn ghost sm" data-a="play">▶ Play</button>
+    <button class="btn ghost sm" data-a="restart">⟲ Restart</button>
+    <label class="small">Speed <select data-a="speed" aria-label="Playback speed"><option value="0.5">0.5×</option><option value="1" selected>1×</option><option value="2">2×</option><option value="4">4×</option></select></label>
+    <input type="range" data-a="scrub" min="0" max="1000" value="0" aria-label="Scrub through the video">
+    <span class="small clock" data-a="clock">0:00 / 8:00</span></div>`;
+}
+function makeTransport(root, total, onTime){
+  root.innerHTML = transportHTML();
+  const q = a => root.querySelector(`[data-a="${a}"]`);
+  const T = {t:0, playing:false, speed:1};
+  let last = 0;
+  function set(t, fromScrub){
+    T.t = clamp(t, 0, total);
+    if (!fromScrub) q('scrub').value = Math.round(T.t/total*1000);
+    q('clock').textContent = `${fmtClock(T.t)} / ${fmtClock(total)}`;
+    onTime(T.t);
+  }
+  function tick(now){
+    if (!T.playing) return;
+    const dt = Math.min(0.1, (now-last)/1000); last = now;
+    set(T.t + dt*T.speed*total/24);
+    if (T.t >= total){ T.playing = false; q('play').textContent = '▶ Play'; return; }
+    requestAnimationFrame(tick);
+  }
+  T.play = () => { if (T.t >= total) set(0); T.playing = true; q('play').textContent = '⏸ Pause'; last = performance.now(); requestAnimationFrame(tick); };
+  T.pause = () => { T.playing = false; q('play').textContent = '▶ Play'; };
+  T.set = set;
+  q('play').onclick = () => T.playing ? T.pause() : T.play();
+  q('restart').onclick = () => { set(0); T.play(); };
+  q('speed').onchange = e => { T.speed = +e.target.value; };
+  q('scrub').oninput = e => { T.pause(); set(+e.target.value/1000*total, true); };
+  set(0);
+  return T;
+}
+
+/* ---------- Step 1 ---------- */
+function renderCost(){
+  const s = state(), r = compute(s);
+  const rows = [
+    {name:'Standard, 64-frame cap', note:`1 frame every ${(s.duration/r.capped.seen).toFixed(1)} s`, d:r.capped, c:'var(--muted)'},
+    {name:'Standard, dense 1 FPS', note:r.sampled?`whole video; CoPE covers ${fmt(r.cope.seen)} s`:'same coverage as CoPE', d:r.dense, c:'var(--muted)'},
+    {name:`CoPE (${s.k} keyframe${s.k>1?'s':''}/GOP)`, note:r.sampled?`samples 64 of ${r.gopsAll} GOPs`:'1 slot per second', d:r.cope, c:'var(--iframe)'}
+  ];
+  const scale = Math.max(s.ctx, ...rows.map(x=>x.d.tokens)) * 1.02;
+  const mp = s.ctx/scale*100;
+  const ml = mp < 18 ? `left:0` : mp > 82 ? `right:0` : `left:${mp}%;transform:translateX(-50%)`;
+  let h = `<div class="small" style="position:relative;height:18px"><span style="position:absolute;${ml};white-space:nowrap">┆ dashed line = ${fmt(s.ctx/1024)}K context window</span></div>`;
+  for (const x of rows){
+    const over = x.d.tokens > s.ctx;
+    h += `<div class="bar"><div class="top"><span>${x.name} <span class="small">· ${x.note}</span></span>
+          <b ${over?'class="warn"':''}>${fmt(x.d.tokens)} tokens${over?' (overflows)':''}</b></div>
+          <div class="track"><div class="fill" style="width:${x.d.tokens/scale*100}%;background:${over?'var(--bad)':x.c}"></div>
+          <div class="marker" style="left:${mp}%"></div></div></div>`;
+  }
+  $('bars').innerHTML = h;
+
+  const pct = (a,b)=> (1 - a/b) * 100;
+  const vsCap = pct(r.cope.tokens, r.capped.tokens), vsDense = pct(r.cope.tokens, r.cope.seen * s.M);
+  let t = `Over the same ${fmt(r.cope.seen)} seconds (1 slot per second), CoPE uses <b>${vsDense.toFixed(0)}% fewer tokens</b> than dense standard sampling.`;
+  if (vsCap >= 0) t += ` Against the 64-frame baseline it is also ${vsCap.toFixed(0)}% smaller.`;
+  else t += ` It uses ${(-vsCap).toFixed(0)}% <i>more</i> tokens than the 64-frame baseline, but sees ${fmt(r.cope.seen)} seconds of the video instead of ${r.capped.seen} sampled frames.`;
+  if (r.dense.tokens > s.ctx) t += ` Dense sampling would not fit in the context window at all.`;
+  $('takeaway').innerHTML = t;
+
+  const col = d => `<td>${fmt(d.tokens)}</td>`;
+  $('tbl').innerHTML = `
+    <tr><th></th><th>Standard (cap)</th><th>Standard (dense)</th><th>CoPE</th></tr>
+    <tr><td>Tokens</td>${col(r.capped)}${col(r.dense)}${col(r.cope)}</tr>
+    <tr><td>KV cache (fp16)</td><td>${fmtBytes(r.capped.kv)}</td><td>${fmtBytes(r.dense.kv)}</td><td>${fmtBytes(r.cope.kv)}</td></tr>
+    <tr><td>Vision-encoder passes</td><td>${fmt(r.capped.passes)}</td><td>${fmt(r.dense.passes)}</td><td>${fmt(r.cope.passes)}</td></tr>
+    <tr><td>Video seconds seen</td><td>${fmt(r.capped.seen)} sampled</td><td>${fmt(r.dense.seen)}</td><td>${fmt(r.cope.seen)}</td></tr>`;
+
+  let a = '', b = '';
+  for (let i=0;i<8;i++) a += `<div class="i" style="flex:${s.M}">${s.M}</div>`;
+  for (let i=0;i<s.k;i++) b += `<div class="i" style="flex:${s.M}">${s.M}</div>`;
+  for (let i=0;i<8-s.k;i++) b += `<div class="d" style="flex:${s.N}"></div>`;
+  $('stripStd').innerHTML = a; $('stripCope').innerHTML = b;
+  refreshLabs();
+}
+
+function setDur(s){ $('dur').value = Math.max(1, Math.round(s)); renderCost(); }
+$('dur').addEventListener('input', renderCost);
+document.querySelectorAll('.chip').forEach(b=>b.addEventListener('click',()=>setDur(+b.dataset.s)));
+['ctx','M','N','cap','layers','kvh','hd'].forEach(id=>$(id).addEventListener('input',renderCost));
+document.querySelectorAll('input[name=k]').forEach(r=>r.addEventListener('change',renderCost));
+
+const v = $('preview'); let url = null;
+function loadFile(f){
+  if (!f) return;
+  if (url) URL.revokeObjectURL(url);
+  url = URL.createObjectURL(f);
+  $('fileMsg').textContent = `Reading ${f.name}…`;
+  v.onloadedmetadata = ()=>{
+    if (isFinite(v.duration) && v.duration > 0){
+      setDur(v.duration);
+      $('fileMsg').textContent = `${f.name}: ${fmtDur(Math.round(v.duration))}, ${v.videoWidth}×${v.videoHeight}. Length read locally.`;
+    } else $('fileMsg').textContent = 'Could not read a length. Enter it manually.';
+    v.style.display = 'block';
+  };
+  v.onerror = ()=>{ $('fileMsg').innerHTML = '<span class="warn">This browser can\'t decode that format</span> (iPhone HEVC .mov in desktop Chrome is a common case). Enter the length manually, or open this page in Safari.'; };
+  v.src = url;
+}
+$('file').addEventListener('change', e=>loadFile(e.target.files[0]));
+const drop = $('drop');
+['dragenter','dragover'].forEach(ev=>drop.addEventListener(ev,e=>{e.preventDefault();drop.classList.add('over');}));
+['dragleave','drop'].forEach(ev=>drop.addEventListener(ev,e=>{e.preventDefault();drop.classList.remove('over');}));
+drop.addEventListener('drop', e=>loadFile(e.dataTransfer.files[0]));
+
+/* ---------- Step 2: watch what each method sees ---------- */
+let revealed = false, T2 = null, T3 = null, drag2 = null, drag3 = null;
+const predictMiss = EVENTS.map(()=>false);
+const baseT = baselineTimes(64);
+const custom = {name:'Your event', t:150, d:3};
+let c2 = null;           // cached sample arrays and per-event outcomes
+let lastCards2 = [];
+
+function prep2(){
+  const st = state(), s = +$('s').value, M = st.M, N = st.N, ctx = st.ctx;
+  const ct = copeTimes(s), cc = new Float64Array(ct.length), slots = 240/s;
+  let run = 0;
+  for (let i=0;i<ct.length;i++){ run += (i%slots===0) ? M : N; cc[i] = run; }
+  const bc = baseT.map((_,i)=>(i+1)*M);
+  const evs = [...EVENTS, custom];
+  let ctxT = Infinity;
+  for (let i=0;i<cc.length;i++) if (cc[i] > ctx){ ctxT = ct[i]; break; }
+  c2 = { s, ctx, M, N, ct, cc, bc, slots, ctxT,
+         first: evs.map(e => ({base: firstIn(baseT, bc, e, ctx), cope: firstIn(ct, cc, e, ctx)})) };
+}
+function status2(i, method, t){
+  const e = i < EVENTS.length ? EVENTS[i] : custom, r = c2.first[i][method];
+  if (!r) return t > e.t + e.d ? 'missed' : 'pending';
+  if (!r.ok) return t >= e.t ? 'out' : 'pending';
+  return t >= r.t ? 'seen' : 'pending';
+}
+const STATUS_HTML = {
+  seen:'<span class="ok">✔ seen</span>', missed:'<span class="no">✘ missed</span>',
+  out:'<span class="mid">⛔ out of context</span>', pending:'<span class="small">…</span>'
+};
+
+function buildEvents(){
+  $('evgrid').innerHTML = EVENTS.map((e,i)=>
+    `<button class="ev" id="ev${i}" aria-pressed="false" data-i="${i}">
+       <span><b>${i+1}.</b> ${e.name} <span class="small">· ${e.d} s</span></span><span class="st" id="st${i}">tap = “will miss”</span></button>`).join('')
+    + `<div class="ev" id="ev6" style="display:none;border-color:var(--ev2)"><span><b style="color:var(--ev2)">★</b> Your event <span class="small" id="cInfo"></span></span><span class="st" id="st6"></span></div>`;
+  document.querySelectorAll('button.ev').forEach(b=>b.addEventListener('click',()=>{
+    if (revealed) return;
+    const i = +b.dataset.i; predictMiss[i] = !predictMiss[i];
+    b.setAttribute('aria-pressed', predictMiss[i]);
+    $('st'+i).textContent = predictMiss[i] ? 'you predict: missed' : 'tap = “will miss”';
+  }));
+}
+
+function meter2(t){
+  const st = state(), ib = bs(baseT, t), ic = bs(c2.ct, t);
+  const bTok = ib ? c2.bc[ib-1] : 0, cTok = ic ? c2.cc[ic-1] : 0;
+  const row = (label, tok, col) => {
+    const inCtx = Math.min(tok, st.ctx), over = tok > st.ctx;
+    return `<div class="bar"><div class="top"><span>${label}</span><b ${over?'class="warn"':''}>${fmt(inCtx)} / ${fmt(st.ctx)}${over?` · context full, ${fmt(tok-st.ctx)} more didn't fit`:''}</b></div>
+      <div class="track"><div class="fill" style="width:${inCtx/st.ctx*100}%;background:${over?'var(--bad)':col}"></div></div></div>`;
+  };
+  return row('Standard, 64 frames', bTok, 'var(--muted)') + row(`CoPE, s = ${c2.s}`, cTok, 'var(--iframe)');
+}
+
+function renderTL(t){
+  const svg = $('tl');
+  const W = Math.max(300, Math.floor(svg.getBoundingClientRect().width) || 600), H = 196;
+  svg.setAttribute('viewBox', `0 0 ${W} ${H}`);
+  const x = tt => tt/VIDEO*W;
+  const s = +$('s').value, sp = s/30;
+  let g = '';
+  for (let m=0; m<=8; m++){
+    const xx = clamp(x(m*60),0,W);
+    g += `<line x1="${xx}" x2="${xx}" y1="144" y2="150" stroke="var(--muted)"/><text x="${xx}" y="164" text-anchor="${m==0?'start':m==8?'end':'middle'}">${m==8?'8 min':m}</text>`;
+  }
+  g += `<text x="0" y="52">Standard: 64 frames, one every ${(VIDEO/64).toFixed(1)} s</text>`;
+  g += `<text x="0" y="96">CoPE (s = ${s}): one sample every ${sp>=1?(sp%1?sp.toFixed(1):sp):sp.toFixed(2)} s</text>`;
+  const evs = revealed ? [...EVENTS, custom] : EVENTS;
+  evs.forEach((e,i)=>{
+    const isC = i === EVENTS.length, col = isC ? 'var(--ev2)' : 'var(--ev)';
+    const raw = e.d/VIDEO*W, w = Math.max(5, raw), x0 = x(e.t) - (w-raw)/2;
+    g += `<rect x="${x0}" y="18" width="${w}" height="122" fill="${col}" opacity=".15"/>
+          <rect x="${x0}" y="18" width="${w}" height="14" rx="3" fill="${col}"/>
+          <text x="${x0+w/2}" y="13" text-anchor="middle" style="fill:var(--ink);font-weight:600">${isC?'★':i+1}</text>`;
+    if (isC) g += `<rect class="grab" data-drag="ev" x="${x0-8}" y="14" width="${w+16}" height="30" fill="transparent"/>`;
+  });
+  if (revealed){
+    const ctxX = isFinite(c2.ctxT) ? x(c2.ctxT) : null;
+    const ib = bs(baseT, t);
+    for (let i=0;i<ib;i++) g += `<line x1="${x(baseT[i])}" x2="${x(baseT[i])}" y1="58" y2="78" stroke="var(--muted)" stroke-width="1.5"/>`;
+    const ic = bs(c2.ct, t), ct = c2.ct;
+    if (W/ct.length < 1.5){
+      const xe = x(Math.min(t, isFinite(c2.ctxT)?c2.ctxT:VIDEO));
+      if (xe > 0) g += `<rect x="0" y="102" width="${xe}" height="20" fill="var(--delta)" opacity=".6"/>`;
+      if (ctxX !== null && t > c2.ctxT) g += `<rect x="${ctxX}" y="102" width="${x(t)-ctxX}" height="20" fill="var(--muted)" opacity=".35"/>`;
+    } else {
+      for (let i=0;i<ic;i++){
+        const out = c2.cc[i] > c2.ctx, isI = i % c2.slots === 0, xx = x(ct[i]);
+        g += isI ? `<line x1="${xx}" x2="${xx}" y1="98" y2="124" stroke="${out?'var(--muted)':'var(--iframe)'}" stroke-width="2"/>`
+                 : `<line x1="${xx}" x2="${xx}" y1="104" y2="120" stroke="${out?'var(--muted)':'var(--delta)'}" stroke-width="1" opacity="${out?.5:1}"/>`;
+      }
+    }
+    if (ctxX !== null){
+      g += `<line x1="${ctxX}" x2="${ctxX}" y1="40" y2="140" stroke="var(--bad)" stroke-dasharray="4 3" stroke-width="1.5"/>
+            <text x="${clamp(ctxX,60,W-60)}" y="180" text-anchor="middle" style="fill:var(--bad)">▲ CoPE context full here</text>`;
+    }
+    g += `<line x1="${x(t)}" x2="${x(t)}" y1="14" y2="140" stroke="var(--ink)" stroke-width="2"/><polygon points="${x(t)-5},14 ${x(t)+5},14 ${x(t)},22" fill="var(--ink)"/>`;
+  } else {
+    g += `<text x="${W/2}" y="122" text-anchor="middle">Make your predictions, then press “Reveal and play”</text>`;
+  }
+  svg.innerHTML = g;
+}
+
+function render2(t){
+  if (!revealed || !c2) return;
+  $('meter2').innerHTML = meter2(t);
+  renderTL(t);
+  for (let i=0;i<=EVENTS.length;i++){
+    const html = `Standard: ${STATUS_HTML[status2(i,'base',t)]}<br>CoPE: ${STATUS_HTML[status2(i,'cope',t)]}`;
+    if (lastCards2[i] !== html){ $('st'+i).innerHTML = html; lastCards2[i] = html; }
+  }
+  $('cInfo').textContent = `· ${custom.d} s at ${custom.t.toFixed(1)} s`;
+}
+function summary2(){
+  if (!revealed || !c2) return;
+  const base = Math.min(c2.bc.length, 64) * c2.M, cope = c2.cc[c2.cc.length-1];
+  const over = cope > c2.ctx;
+  const missed = [...EVENTS, custom].map((e,i)=>({e,i})).filter(o=>{ const r = c2.first[o.i].cope; return !r || !r.ok; })
+    .map(o => (o.i < EVENTS.length ? o.e.name : 'your event') + (c2.first[o.i].cope ? ' (out of context)' : ''));
+  $('tlTokens').innerHTML = `Tokens for the whole 8-minute video: standard <b>${fmt(base)}</b> · CoPE (s = ${c2.s}, 1 keyframe/GOP) <b ${over?'class="warn"':''}>${fmt(cope)}${over?' (does not fit in the '+fmt(c2.ctx/1024)+'K window)':''}</b>.<br>
+    CoPE misses or cannot fit: <b>${missed.length ? missed.join(', ') : 'nothing in this toy'}</b>.`;
+}
+function refresh2(){ if (!revealed) return; prep2(); render2(T2.t); summary2(); }
+
+function setCustom(t, d){
+  custom.d = clamp(d, 0.1, 30);
+  custom.t = clamp(t, 0, VIDEO - custom.d);
+  $('cStart').value = custom.t; $('cLen').value = custom.d;
+  $('cStartV').textContent = custom.t.toFixed(1)+' s'; $('cLenV').textContent = custom.d.toFixed(1)+' s';
+  refresh2();
+}
+$('cStart').addEventListener('input', e=>setCustom(+e.target.value, custom.d));
+$('cLen').addEventListener('input', e=>setCustom(custom.t, +e.target.value));
+$('s').addEventListener('change', refresh2);
+
+$('tl').addEventListener('pointerdown', e=>{
+  if (!revealed || !e.target.dataset || e.target.dataset.drag !== 'ev') return;
+  const r = $('tl').getBoundingClientRect();
+  drag2 = {off: (e.clientX - r.left)/r.width*VIDEO - custom.t};
+  $('tl').setPointerCapture(e.pointerId); e.preventDefault();
+});
+$('tl').addEventListener('pointermove', e=>{
+  if (!drag2) return;
+  const r = $('tl').getBoundingClientRect();
+  setCustom((e.clientX - r.left)/r.width*VIDEO - drag2.off, custom.d);
+});
+['pointerup','pointercancel'].forEach(ev=>$('tl').addEventListener(ev, ()=>{ drag2 = null; }));
+
+$('reveal').addEventListener('click', ()=>{
+  revealed = true;
+  $('reveal').disabled = true;
+  $('lab2').style.display = 'block'; $('sctl').style.display = 'block'; $('ev6').style.display = 'flex';
+  document.querySelectorAll('button.ev').forEach(b=>b.disabled = true);
+  prep2();
+  const score = EVENTS.reduce((n,_,i)=> n + (predictMiss[i] === (c2.first[i].base === null) ? 1 : 0), 0);
+  $('score').textContent = `Your predictions matched the baseline's real behavior on ${score} of ${EVENTS.length} events.`;
+  T2 = makeTransport($('transport2'), VIDEO, render2);
+  summary2(); T2.play();
+});
+
+/* ---------- Step 3: adaptive-split design lab ---------- */
+const SIG = genSignal(), SLOTMAX = slotMaxes(SIG);
+let pol = null, colCache = {W:0, mx:null};
+function colMax(W){
+  if (colCache.W === W) return colCache.mx;
+  const mx = new Float32Array(W);
+  for (let c=0;c<W;c++){ const a = Math.floor(c*NF/W), b = Math.max(a+1, Math.floor((c+1)*NF/W)); let m = 0; for (let i=a;i<b;i++) if (SIG[i] > m) m = SIG[i]; mx[c] = m; }
+  colCache = {W, mx}; return mx;
+}
+function bars3(rows, ctx, scale){
+  const mp = ctx/scale*100;
+  return rows.map(r => {
+    const over = r.tokens > ctx, w = Math.min(100, r.tokens/scale*100);
+    return `<div class="bar"><div class="top"><span>${r.label}</span><b ${over?'class="warn"':''}>${fmt(r.tokens)}${over?' (overflows)':''}</b></div>
+      <div class="track"><div class="fill" style="width:${w}%;background:${over?'var(--bad)':r.col}"></div><div class="marker" style="left:${mp}%"></div></div></div>`;
+  }).join('');
+}
+function prep3(){
+  const st = state(), thr = +$('thr').value, sHi = +$('sHi').value;
+  pol = evalPolicy(SLOTMAX, thr, sHi, st.M, st.N, st.ctx);
+  pol.never = evalPolicy(SLOTMAX, 99, sHi, st.M, st.N, st.ctx);
+  pol.always = evalPolicy(SLOTMAX, -1, sHi, st.M, st.N, st.ctx);
+  pol.ctx = st.ctx; pol.thr = thr; pol.sHi = sHi;
+  $('thrV').textContent = thr.toFixed(2);
+
+  const imp = pol.events.filter(o=>o.e.important), caught = imp.filter(o=>o.status==='seen').length;
+  const scale = Math.max(st.ctx*1.4, pol.total*1.1);
+  $('tiles3').innerHTML = `
+    <div class="tile"><b>Tokens</b><div class="big ${pol.total>st.ctx?'warn':''}">${fmt(pol.total)}</div>
+      ${bars3([{label:'Never split (s = 30)', tokens:pol.never.total, col:'var(--muted)'},
+               {label:'Your policy', tokens:pol.total, col:'var(--iframe)'},
+               {label:'Always split', tokens:pol.always.total, col:'var(--muted)'}], st.ctx, scale)}
+      <div class="small">dashed line = ${fmt(st.ctx/1024)}K context window</div></div>
+    <div class="tile"><b>Important events caught</b><div class="big">${caught} of 4</div>
+      <div class="small">${pol.splitSec} seconds split; ${pol.wasteSec} of them held no important event, wasting about <b>${fmt(pol.wasteTokens)}</b> tokens.</div>
+      ${isFinite(pol.ctxT) ? `<div class="small warn" style="margin-top:6px">Context fills at ${fmtClock(pol.ctxT)}; later events cannot reach the LLM.</div>` : ''}</div>`;
+  $('evgrid3').innerHTML = pol.events.map((o,i)=>
+    `<div class="ev" ${o.e.important?'':'style="opacity:.8"'}><span><b>${i+1}.</b> ${o.e.name} <span class="small">· ${o.e.d} s${o.e.important?'':' · not important'}</span></span>
+      <span class="st">${o.e.important ? STATUS_HTML[o.status] : (splitHere(o.e)?'<span class="small">split here (wasted)</span>':'<span class="small">not split</span>')}</span></div>`).join('');
+  render3(T3 ? T3.t : 0);
+}
+function splitHere(e){ for (let n=Math.floor(e.t); n<Math.ceil(e.t+e.d); n++) if (pol.split[n]) return true; return false; }
+function render3(t){
+  if (!pol) return;
+  const st = state();
+  const ic = bs(pol.times, t), tok = ic ? pol.cum[ic-1] : 0, inCtx = Math.min(tok, st.ctx), over = tok > st.ctx;
+  $('meter3').innerHTML = `<div class="bar"><div class="top"><span>Tokens in context so far (your policy)</span><b ${over?'class="warn"':''}>${fmt(inCtx)} / ${fmt(st.ctx)}${over?' · context full':''}</b></div>
+    <div class="track"><div class="fill" style="width:${inCtx/st.ctx*100}%;background:${over?'var(--bad)':'var(--iframe)'}"></div></div></div>`;
+
+  const svg = $('sig');
+  const W = Math.max(300, Math.floor(svg.getBoundingClientRect().width) || 600), H = 214;
+  svg.setAttribute('viewBox', `0 0 ${W} ${H}`);
+  const x = tt => tt/VIDEO*W, yE = e => 124 - Math.min(e,EMAX)/EMAX*100;
+  const mx = colMax(W);
+  let g = '';
+  EV3.forEach((e,i)=>{
+    const raw = e.d/VIDEO*W, w = Math.max(5, raw), x0 = x(e.t) - (w-raw)/2, col = e.important ? 'var(--ev)' : 'var(--muted)';
+    g += `<rect x="${x0}" y="24" width="${w}" height="100" fill="${col}" opacity=".18"/>
+          <text x="${x0+w/2}" y="18" text-anchor="middle" style="fill:var(--ink);font-weight:600">${i+1}</text>`;
+  });
+  let d = `M0,124`; for (let c=0;c<W;c++) d += ` L${c},${yE(mx[c]).toFixed(1)}`; d += ` L${W},124 Z`;
+  g += `<path d="${d}" fill="var(--iframe)" opacity=".55"/>`;
+  // split strip
+  g += `<text x="0" y="150">Seconds your policy splits</text>`;
+  for (let n=0;n<VIDEO;n++) if (pol.split[n]) g += `<rect x="${x(n)}" y="154" width="${Math.max(1.5, W/VIDEO)}" height="14" fill="var(--delta)"/>`;
+  for (let m=0; m<=8; m++){
+    const xx = clamp(x(m*60),0,W);
+    g += `<line x1="${xx}" x2="${xx}" y1="172" y2="178" stroke="var(--muted)"/><text x="${xx}" y="192" text-anchor="${m==0?'start':m==8?'end':'middle'}">${m==8?'8 min':m}</text>`;
+  }
+  if (isFinite(pol.ctxT)){
+    g += `<line x1="${x(pol.ctxT)}" x2="${x(pol.ctxT)}" y1="24" y2="170" stroke="var(--bad)" stroke-dasharray="4 3" stroke-width="1.5"/>
+          <text x="${clamp(x(pol.ctxT),70,W-70)}" y="208" text-anchor="middle" style="fill:var(--bad)">▲ context full here</text>`;
+  }
+  // threshold line
+  const yt = yE(pol.thr);
+  g += `<line x1="0" x2="${W}" y1="${yt}" y2="${yt}" stroke="var(--delta)" stroke-width="2"/>
+        <text x="${W-4}" y="${yt-4}" text-anchor="end" style="fill:var(--delta);font-weight:600">threshold ${pol.thr.toFixed(2)} (drag me)</text>
+        <rect class="grab" data-drag="thr" x="0" y="${yt-12}" width="${W}" height="24" fill="transparent"/>`;
+  if (t > 0) g += `<line x1="${x(t)}" x2="${x(t)}" y1="20" y2="170" stroke="var(--ink)" stroke-width="2"/>`;
+  svg.innerHTML = g;
+}
+$('thr').addEventListener('input', prep3);
+$('sHi').addEventListener('change', prep3);
+$('never').addEventListener('click', ()=>{ $('thr').value = EMAX; prep3(); });
+$('always').addEventListener('click', ()=>{ $('thr').value = 0; prep3(); });
+$('sig').addEventListener('pointerdown', e=>{
+  if (!e.target.dataset || e.target.dataset.drag !== 'thr') return;
+  drag3 = true; $('sig').setPointerCapture(e.pointerId); e.preventDefault();
+});
+$('sig').addEventListener('pointermove', e=>{
+  if (!drag3) return;
+  const r = $('sig').getBoundingClientRect();
+  const thr = clamp((124 - (e.clientY - r.top)) / 100 * EMAX, 0, EMAX);
+  $('thr').value = thr.toFixed(2); prep3();
+});
+['pointerup','pointercancel'].forEach(ev=>$('sig').addEventListener(ev, ()=>{ drag3 = null; }));
+
+// On phones, a drag that starts on a handle should move the handle, not scroll the page.
+['tl','sig'].forEach(id=>$(id).addEventListener('touchstart', e=>{
+  if (e.target.dataset && e.target.dataset.drag) e.preventDefault();
+}, {passive:false}));
+
+function refreshLabs(){ if (typeof T3 !== 'undefined' && T3){ prep3(); } refresh2(); }
+
+let timerId = null;
+$('think').addEventListener('click', ()=>{
+  if (timerId){ clearInterval(timerId); timerId = null; $('timer').textContent = ''; $('think').textContent = 'Start 30-second thinking timer'; return; }
+  let left = 30;
+  $('think').textContent = 'Stop timer';
+  $('timer').textContent = `${left} s`;
+  timerId = setInterval(()=>{
+    left--;
+    $('timer').textContent = left > 0 ? `${left} s` : 'Time. Compare ideas, then show one possible answer.';
+    if (left <= 0){ clearInterval(timerId); timerId = null; $('think').textContent = 'Start 30-second thinking timer'; }
+  }, 1000);
+});
+$('showAns').addEventListener('click', ()=>{
+  const a = $('ans'); const open = a.style.display === 'block';
+  a.style.display = open ? 'none' : 'block';
+  $('showAns').textContent = open ? 'Show one possible answer' : 'Hide the answer';
+});
+
+let rzT = null;
+window.addEventListener('resize', ()=>{ clearTimeout(rzT); rzT = setTimeout(()=>{ renderTL(T2 ? T2.t : 0); render3(T3 ? T3.t : 0); }, 120); });
+
+buildEvents();
+renderTL(0);
+T3 = makeTransport($('transport3'), VIDEO, render3);
+setDur(64);
+</script>
+</body>
+</html>
